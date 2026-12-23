@@ -1,3 +1,4 @@
+import json
 import unittest
 
 import core
@@ -88,6 +89,24 @@ class T(unittest.TestCase):
                 return {"results": [{"url": "http://a", "content": "text"}]}
         r = core.analyze("X", Ok(), G())
         self.assertTrue(any("JSON" in e for e in r["errors"]))
+
+    def test_ask_accepts_bare_list(self):
+        def mk(text):
+            class G:
+                class models:
+                    @staticmethod
+                    def generate_content(**k):
+                        class R:
+                            pass
+                        R.text = text
+                        return R
+            return G()
+        item = {"name": "A", "source_url": "u"}
+        for txt in (json.dumps([item]), json.dumps({"ingredients": [item]})):
+            self.assertEqual(core.ask(mk(txt), "m", core.ING_PROMPT, "X", {"u": "A"}, "ingredients"), [item])
+
+    def test_ing_prompt_harm(self):
+        self.assertIn("Sezilarli xavf ma'lum emas", core.ING_PROMPT)
 
     def test_empty(self):
         self.assertEqual(core.summarize({"positive": [], "negative": []}), core.NOT_FOUND)

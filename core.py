@@ -124,7 +124,9 @@ Faqat JSON qaytar."""
 ING_PROMPT = """Mahsulot: {product}
 """ + _RULES + """
 Vazifa: manbadagi TO'LIQ INCI ro'yxati (incidecoder.com yoki rasmiy sayt), barcha ingredient, manbadagi tartibda,
-nomi matndan aynan ko'chirilgan. function/benefit/harm - o'zbek tilida sodda 1 gap, bilmasang bo'sh qoldir.
+nomi matndan aynan ko'chirilgan. function/benefit/harm - o'zbek tilida sodda 1 gap, HAR BIR ingredient uchun to'ldir.
+harm: aniq yoz (masalan, "sezgir terini qichitishi mumkin", "ko'zga tushsa achishtiradi"); xavfi past bo'lsa
+aynan "Sezilarli xavf ma'lum emas" deb yoz. function va benefit ham bo'sh qolmasin.
 {{"ingredients":[{{"name":"","source_url":"","function":"","benefit":"","harm":""}}]}}
 
 MANBALAR:
@@ -219,7 +221,8 @@ def ask(gemini, model, prompt_t, product, sources, key):
     except Exception as e:
         raise StageError(f"Gemini xatosi: {type(e).__name__}: {scrub(e)}")
     try:
-        items = json.loads(r.text)[key]
+        data = json.loads(r.text)
+        items = data if isinstance(data, list) else data[key]
         if not isinstance(items, list):
             raise ValueError("ro'yxat emas")
         return items
