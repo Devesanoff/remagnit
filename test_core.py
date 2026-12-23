@@ -29,12 +29,11 @@ class T(unittest.TestCase):
         self.assertEqual(core.norm("  It’s  A\nTEST "), "it's a test")
 
     def test_ingredient_ok_and_unverified_claim(self):
-        it = [{"name": "Niacinamide", "source_url": "http://a",
-               "function": {"text": "soothes", "quote": "Niacinamide soothes skin"},
-               "benefit": {"text": "x", "quote": "made up quote text"}, "harm": {}}]
+        it = [{"name": "Niacinamide", "source_url": "http://a", "function": "teriga yordam", "benefit": "", "harm": ""},
+              {"name": "Niacinamide", "source_url": "http://a"}]
         r = core.verify_ingredients(it, SRC)
-        self.assertEqual(r[0]["function"], "soothes")
-        self.assertEqual(r[0]["benefit"], core.NOT_FOUND)
+        self.assertEqual(len(r), 1)
+        self.assertEqual(r[0]["function"], "teriga yordam")
         self.assertEqual(r[0]["harm"], core.NOT_FOUND)
 
     def test_fabricated_ingredient_dropped(self):
@@ -42,11 +41,13 @@ class T(unittest.TestCase):
         self.assertEqual(core.verify_ingredients(it, SRC), [])
 
     def test_review_fabricated_rejected_and_author(self):
-        it = [{"sentiment": "positive", "quote": "Great for oily skin, I love it!", "author": "Anna", "source_url": "http://a"},
+        it = [{"sentiment": "positive", "quote": "Great for oily skin, I love it!", "author": "Anna", "is_customer": True, "translation_uz": "Menga yoqdi", "source_url": "http://a"},
               {"sentiment": "negative", "quote": "Terrible stuff burned my face", "author": "Bob", "source_url": "http://a"}]
         r = core.verify_reviews(it, SRC)
         self.assertEqual(len(r["positive"]), 1)
         self.assertEqual(r["negative"], [])
+        self.assertEqual(r["positive"][0]["translation"], "Menga yoqdi")
+        self.assertEqual(core.verify_reviews([dict(it[0], is_customer=False)], SRC)["positive"], [])
         r2 = core.verify_reviews([dict(it[0], author="Zed")], SRC)
         self.assertEqual(r2["positive"][0]["author"], core.NOT_FOUND)
 

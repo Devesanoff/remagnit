@@ -47,17 +47,18 @@ def _src(sources, url):
 
 
 def verify_ingredients(items, sources):
-    out = []
+    """Faqat ingredient NOMI manba matnida borligi tekshiriladi. Vazifa/foyda/zarar - AI tahlili."""
+    out, seen = [], set()
     for it in items or []:
         text = _src(sources, it.get("source_url"))
-        name = it.get("name", "")
-        if not text or not norm(name) or norm(name) not in norm(text):
+        name = (it.get("name") or "").strip()
+        k = norm(name)
+        if not text or not k or k in seen or k not in norm(text):
             continue
+        seen.add(k)
         row = {"name": name, "source_url": it["source_url"]}
         for f in ("function", "benefit", "harm"):
-            d = it.get(f) or {}
-            ok = isinstance(d, dict) and d.get("text") and quote_in_source(d.get("quote"), text)
-            row[f] = d["text"] if ok else NOT_FOUND
+            row[f] = (it.get(f) or "").strip() or NOT_FOUND
         out.append(row)
     return out
 
@@ -69,11 +70,14 @@ def verify_reviews(items, sources):
         kind = it.get("sentiment")
         if not text or kind not in out or not quote_in_source(it.get("quote"), text):
             continue
+        if it.get("is_customer") is not True:
+            continue
         author = it.get("author") or ""
         if not author or norm(author) not in norm(text):
             author = NOT_FOUND
         if len(out[kind]) < 3:
-            out[kind].append({"text": it["quote"], "author": author, "source_url": it["source_url"]})
+            out[kind].append({"text": it["quote"], "translation": (it.get("translation_uz") or "").strip(),
+                                  "author": author, "source_url": it["source_url"]})
     return out
 
 
@@ -93,14 +97,18 @@ def verify_prices(items, sources):
 
 
 PROMPT = """Mahsulot: {product}
-Quyida manba matnlari (URL bilan). FAQAT shu matnlardan foydalan, o'zingdan hech narsa qo'shma.
-Har bir element uchun source_url va matndan AYNAN ko'chirilgan quote (200 belgidan qisqa, "..." siz) ber.
+Quyida manba matnlari (URL bilan). Faqat shu matnlardan foydalan.
+1) ingredients: manbadagi TO'LIQ INCI ro'yxati (incidecoder.com yoki rasmiy sayt), barcha ingredient, manbadagi tartibda,
+   nomi matndan aynan ko'chirilgan. function/benefit/harm - o'zbek tilida sodda 1 gap (umumiy bilimingdan), bilmasang bo'sh qoldir.
+2) reviews: FAQAT xaridorning shaxsiy fikri (birinchi shaxsda tajriba). Brend sayti, do'kon/sotuvchi tavsifi, reklama,
+   maqola matni - KIRITMA (is_customer=false yoki qo'shma). quote matndan AYNAN ko'chirilgan (200 belgidan qisqa, "..." siz).
+   translation_uz - quote ning o'zbekcha tarjimasi.
+3) prices: har biri uchun source_url va matndan aynan quote.
 JSON qaytar:
-{{"ingredients":[{{"name":"","source_url":"",
-  "function":{{"text":"","quote":""}},"benefit":{{"text":"","quote":""}},"harm":{{"text":"","quote":""}}}}],
- "reviews":[{{"sentiment":"positive|negative","quote":"","author":"","source_url":""}}],
+{{"ingredients":[{{"name":"","source_url":"","function":"","benefit":"","harm":""}}],
+ "reviews":[{{"sentiment":"positive|negative","is_customer":true,"quote":"","translation_uz":"","author":"","source_url":""}}],
  "prices":[{{"price":0,"currency":"UZS","seller":"","channel":"telegram|instagram|uzum|shop","quote":"","source_url":""}}]}}
-Matnda yo'q narsa uchun element qo'shma. Ingredient function/benefit/harm matnda aytilmagan bo'lsa text va quote ni bo'sh qoldir.
+Matnda yo'q narsa uchun element qo'shma.
 
 MANBALAR:
 {docs}"""
@@ -108,7 +116,8 @@ MANBALAR:
 
 def collect_sources(tavily, product):
     queries = [
-        f"{product} ingredients INCI list",
+        f"{product} ingredients INCI list incidecoder",
+        f"{product} customer review reddit makeupalley",
         f"{product} review pros cons",
         f"{product} narxi цена so'm uzum.uz",
         f"{product} narxi t.me telegram instagram",

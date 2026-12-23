@@ -53,7 +53,7 @@ if st.button("Tekshirish", type="primary"):
         st.write(core.NOT_FOUND)
     for i in res["ingredients"]:
         st.markdown(f"**{i['name']}** — vazifasi: {i['function']}; foydasi: {i['benefit']}; "
-                    f"zarari: {i['harm']} · [manba]({i['source_url']})")
+                    f"zarari: {i['harm']} _(AI tahlili)_ · [manba]({i['source_url']})")
 
     st.header("2. Sharhlar")
     for kind, title in (("positive", "Ijobiy"), ("negative", "Salbiy")):
@@ -61,7 +61,7 @@ if st.button("Tekshirish", type="primary"):
         if not res["reviews"][kind]:
             st.write(core.NOT_FOUND)
         for r in res["reviews"][kind]:
-            st.markdown(f"> {r['text']}\n\n— {r['author']} · [manba]({r['source_url']})")
+            st.markdown(f"> {r['text']}\n\n🇺🇿 {r['translation'] or core.NOT_FOUND} _(AI tarjimasi)_\n\n— {r['author']} · [manba]({r['source_url']})")
     st.write(f"**Xulosa:** {res['summary']}")
 
     st.header("3. Narxlar")
