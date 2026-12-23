@@ -7,6 +7,24 @@ SRC = {"http://a": "CeraVe Foaming Cleanser: Niacinamide soothes skin. Narxi 189
 
 
 class T(unittest.TestCase):
+    def test_fallback(self):
+        calls = []
+        class E(Exception):
+            code = 503
+        class M:
+            def generate_content(s, model, contents, config=None):
+                calls.append(model)
+                if model != "gemini-3.1-flash-lite":
+                    raise E("503 UNAVAILABLE")
+                return "ok"
+        class G:
+            models = M()
+        core.time_sleep = None
+        import time; time.sleep = lambda x: None
+        self.assertEqual(core.generate(G(), "x", "p"), "ok")
+        self.assertEqual(calls.count("x"), 3)
+        self.assertEqual(calls[-1], "gemini-3.1-flash-lite")
+
     def test_norm(self):
         self.assertEqual(core.norm("  It’s  A\nTEST "), "it's a test")
 

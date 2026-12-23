@@ -9,6 +9,8 @@ import unicodedata
 
 NOT_FOUND = "topilmadi"
 DEFAULT_MODEL = "gemini-2.5-flash"
+FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]
+RETRIES = 2
 
 
 def norm(s):
@@ -124,10 +126,34 @@ def collect_sources(tavily, product):
     return sources
 
 
+def _retryable(e):
+    c = getattr(e, "code", None) or getattr(e, "status_code", None)
+    t = str(e)
+    return c in (429, 503) or "503" in t or "429" in t or "UNAVAILABLE" in t or "RESOURCE_EXHAUSTED" in t
+
+
+def generate(gemini, model, contents, config=None):
+    """Birinchi model (secrets), keyin zaxira modellar. 503/429 da har modelga 2 marta qayta urinadi."""
+    import time
+    models = [model] + [m for m in FALLBACK_MODELS if m != model]
+    last = None
+    for m in models:
+        for attempt in range(RETRIES + 1):
+            try:
+                return gemini.models.generate_content(model=m, contents=contents, config=config)
+            except Exception as e:
+                last = e
+                if not _retryable(e):
+                    raise
+                if attempt < RETRIES:
+                    time.sleep(1 + attempt)
+    raise last
+
+
 def extract(gemini, model, product, sources):
     docs = "\n\n".join(f"URL: {u}\n{t}" for u, t in sources.items())
-    r = gemini.models.generate_content(
-        model=model, contents=PROMPT.format(product=product, docs=docs),
+    r = generate(
+        gemini, model, PROMPT.format(product=product, docs=docs),
         config={"response_mime_type": "application/json", "temperature": 0})
     try:
         return json.loads(r.text)
@@ -155,6 +181,6 @@ def analyze(product, tavily, gemini, model=DEFAULT_MODEL):
 
 
 def product_from_image(gemini, model, image):
-    r = gemini.models.generate_content(
-        model=model, contents=[image, "Faqat shu mahsulotning brendi va to'liq nomini bir qatorda yoz. Ko'rinmasa bo'sh qoldir."])
+    r = generate(
+        gemini, model, contents=[image, "Faqat shu mahsulotning brendi va to'liq nomini bir qatorda yoz. Ko'rinmasa bo'sh qoldir."])
     return (r.text or "").strip()
