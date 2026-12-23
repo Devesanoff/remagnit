@@ -11,6 +11,7 @@ NOT_FOUND = "topilmadi"
 DEFAULT_MODEL = "gemini-2.5-flash"
 FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]
 RETRIES = 2
+MIN_PRICE = 10000
 
 
 def norm(s):
@@ -81,6 +82,22 @@ def verify_reviews(items, sources):
     return out
 
 
+def price_group(url):
+    from urllib.parse import urlparse
+    h = (urlparse(url or "").hostname or "").lower()
+    d = lambda x: h == x or h.endswith("." + x)
+    if d("t.me") or d("telegram.me"):
+        return "Telegram"
+    if d("instagram.com"):
+        return "Instagram"
+    if d("uzum.uz"):
+        return "Uzum Market"
+    return "Internet-do'konlar"
+
+
+PRICE_GROUPS = ["Telegram", "Instagram", "Uzum Market", "Internet-do'konlar"]
+
+
 def verify_prices(items, sources):
     out = []
     for it in items or []:
@@ -89,6 +106,8 @@ def verify_prices(items, sources):
         if not text or not quote_in_source(q, text) or not price_in_quote(it.get("price"), q):
             continue
         if str(it.get("currency", "")).upper() not in ("UZS", "SO'M", "SOM", "СУМ"):
+            continue
+        if int(digits(str(it["price"]))) < MIN_PRICE:
             continue
         out.append({"price": int(digits(str(it["price"]))), "seller": it.get("seller") or NOT_FOUND,
                     "channel": it.get("channel") or "", "source_url": it["source_url"]})

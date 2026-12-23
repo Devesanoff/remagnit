@@ -58,6 +58,16 @@ class T(unittest.TestCase):
         self.assertEqual(len(core.verify_prices([good, bad], SRC)), 1)
         self.assertEqual(core.verify_prices([dict(good, currency="USD")], SRC), [])
 
+    def test_min_price_and_groups(self):
+        src = {"http://a": "Narxi 1 208 so'm va 189 000 so'm"}
+        mk = lambda p, q: {"price": p, "currency": "UZS", "quote": q, "source_url": "http://a"}
+        r = core.verify_prices([mk(1208, "Narxi 1 208 so'm"), mk(189000, "189 000 so'm")], src)
+        self.assertEqual([x["price"] for x in r], [189000])
+        self.assertEqual(core.price_group("https://t.me/x"), "Telegram")
+        self.assertEqual(core.price_group("https://www.instagram.com/p/1"), "Instagram")
+        self.assertEqual(core.price_group("https://uzum.uz/uz/product/1"), "Uzum Market")
+        self.assertEqual(core.price_group("https://shop.uz/a"), "Internet-do'konlar")
+
     def test_empty(self):
         self.assertEqual(core.summarize({"positive": [], "negative": []}), core.NOT_FOUND)
 

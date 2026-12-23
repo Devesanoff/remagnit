@@ -65,10 +65,11 @@ if st.button("Tekshirish", type="primary"):
     st.write(f"**Xulosa:** {res['summary']}")
 
     st.header("3. Narxlar")
-    if not res["prices"]:
-        st.write(core.NOT_FOUND)
-    else:
-        b = res["prices"][0]
-        st.success(f"Eng arzon: {b['price']:,} so'm — {b['seller']} · [havola]({b['source_url']})")
-        for p in res["prices"][1:]:
-            st.markdown(f"{p['price']:,} so'm — {p['seller']} ({p['channel']}) · [havola]({p['source_url']})")
+    for g in core.PRICE_GROUPS:
+        st.subheader(g)
+        rows = [p for p in res["prices"] if core.price_group(p["source_url"]) == g]
+        if not rows:
+            st.write(core.NOT_FOUND)
+        for n, p in enumerate(rows):
+            tag = "**Eng arzon:** " if n == 0 else ""
+            st.markdown(f"{tag}{p['price']:,} so'm — {p['seller']} · [havola]({p['source_url']})")
