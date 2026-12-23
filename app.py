@@ -48,6 +48,11 @@ if st.button("Tekshirish", type="primary"):
             st.error(f"Xatolik: {type(e).__name__}: {e}")
             st.stop()
 
+    for e in res["errors"]:
+        st.error(e)
+    with st.expander("Jurnal"):
+        st.write("\n\n".join(res["log"]) or "-")
+
     st.header("1. Tarkib")
     if not res["ingredients"]:
         st.write(core.NOT_FOUND)

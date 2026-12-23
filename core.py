@@ -4,9 +4,11 @@ Qoida: hech narsa to'qilmaydi. Har bir element manba matnidan aynan olingan
 iqtibos (quote) bilan keladi va kodda tekshiriladi. Tekshiruvdan o'tmasa tashlanadi.
 """
 import json
+import logging
 import re
 import unicodedata
 
+log = logging.getLogger("remagnit")
 NOT_FOUND = "topilmadi"
 DEFAULT_MODEL = "gemini-2.5-flash"
 FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]
@@ -115,43 +117,74 @@ def verify_prices(items, sources):
     return out
 
 
-PROMPT = """Mahsulot: {product}
-Quyida manba matnlari (URL bilan). Faqat shu matnlardan foydalan.
-1) ingredients: manbadagi TO'LIQ INCI ro'yxati (incidecoder.com yoki rasmiy sayt), barcha ingredient, manbadagi tartibda,
-   nomi matndan aynan ko'chirilgan. function/benefit/harm - o'zbek tilida sodda 1 gap (umumiy bilimingdan), bilmasang bo'sh qoldir.
-2) reviews: FAQAT xaridorning shaxsiy fikri (birinchi shaxsda tajriba). Brend sayti, do'kon/sotuvchi tavsifi, reklama,
-   maqola matni - KIRITMA (is_customer=false yoki qo'shma). quote matndan AYNAN ko'chirilgan (200 belgidan qisqa, "..." siz).
-   translation_uz - quote ning o'zbekcha tarjimasi.
-3) prices: har biri uchun source_url va matndan aynan quote.
-JSON qaytar:
-{{"ingredients":[{{"name":"","source_url":"","function":"","benefit":"","harm":""}}],
- "reviews":[{{"sentiment":"positive|negative","is_customer":true,"quote":"","translation_uz":"","author":"","source_url":""}}],
- "prices":[{{"price":0,"currency":"UZS","seller":"","channel":"telegram|instagram|uzum|shop","quote":"","source_url":""}}]}}
-Matnda yo'q narsa uchun element qo'shma.
+_RULES = """Faqat quyidagi manba matnlaridan foydalan, o'zingdan hech narsa qo'shma.
+quote - matndan AYNAN ko'chirilgan (200 belgidan qisqa, "..." siz). Matnda yo'q narsa uchun element qo'shma.
+Faqat JSON qaytar."""
+
+ING_PROMPT = """Mahsulot: {product}
+""" + _RULES + """
+Vazifa: manbadagi TO'LIQ INCI ro'yxati (incidecoder.com yoki rasmiy sayt), barcha ingredient, manbadagi tartibda,
+nomi matndan aynan ko'chirilgan. function/benefit/harm - o'zbek tilida sodda 1 gap, bilmasang bo'sh qoldir.
+{{"ingredients":[{{"name":"","source_url":"","function":"","benefit":"","harm":""}}]}}
 
 MANBALAR:
 {docs}"""
 
+REV_PROMPT = """Mahsulot: {product}
+""" + _RULES + """
+Vazifa: FAQAT xaridorning shaxsiy fikri (birinchi shaxsda tajriba). Brend sayti, do'kon/sotuvchi tavsifi, reklama,
+maqola - KIRITMA. translation_uz - quote ning o'zbekcha tarjimasi.
+{{"reviews":[{{"sentiment":"positive|negative","is_customer":true,"quote":"","translation_uz":"","author":"","source_url":""}}]}}
 
-def collect_sources(tavily, product):
-    queries = [
-        f"{product} ingredients INCI list incidecoder",
-        f"{product} customer review reddit makeupalley",
-        f"{product} review pros cons",
-        f"{product} narxi цена so'm uzum.uz",
-        f"{product} narxi t.me telegram instagram",
-    ]
-    sources = {}
-    for q in queries:
+MANBALAR:
+{docs}"""
+
+PRICE_PROMPT = """Mahsulot: {product}
+""" + _RULES + """
+Vazifa: shu mahsulotning narxlari.
+{{"prices":[{{"price":0,"currency":"UZS","seller":"","channel":"telegram|instagram|uzum|shop","quote":"","source_url":""}}]}}
+
+MANBALAR:
+{docs}"""
+
+SOCIAL = ["t.me", "instagram.com", "uzum.uz"]
+ING_QUERIES = ["{p} ingredients INCI list incidecoder"]
+REV_QUERIES = ["{p} customer review reddit makeupalley", "{p} review pros cons"]
+# (so'rov, include_domains, exclude_domains)
+PRICE_SEARCHES = [("{p} narxi", ["t.me"], None), ("{p} narxi", ["instagram.com"], None),
+                  ("{p} narxi", ["uzum.uz"], None), ("{p} narxi цена so'm", None, SOCIAL)]
+
+
+class StageError(Exception):
+    pass
+
+
+def scrub(msg):
+    msg = re.sub(r"AIza[\w-]+|tvly-[\w-]+", "***", str(msg))
+    return msg[:300]
+
+
+def collect(tavily, product, searches):
+    """searches: [(query, include, exclude)]. Xato yashirilmaydi: hamma so'rov yiqilsa StageError."""
+    sources, errors = {}, []
+    for q, inc, exc in searches:
+        kw = {"max_results": 6, "include_raw_content": True}
+        if inc:
+            kw["include_domains"] = inc
+        if exc:
+            kw["exclude_domains"] = exc
         try:
-            r = tavily.search(q, max_results=6, include_raw_content=True)
-        except Exception:
+            r = tavily.search(q.format(p=product), **kw)
+        except Exception as e:
+            errors.append(f"{type(e).__name__}: {scrub(e)}")
             continue
         for x in r.get("results", []):
             t = x.get("raw_content") or x.get("content") or ""
             if t and x.get("url"):
                 sources.setdefault(x["url"], t[:12000])
-    return sources
+    if errors and len(errors) == len(searches):
+        raise StageError("Tavily xatosi: " + " | ".join(errors))
+    return sources, errors
 
 
 def _retryable(e):
@@ -178,15 +211,20 @@ def generate(gemini, model, contents, config=None):
     raise last
 
 
-def extract(gemini, model, product, sources):
+def ask(gemini, model, prompt_t, product, sources, key):
     docs = "\n\n".join(f"URL: {u}\n{t}" for u, t in sources.items())
-    r = generate(
-        gemini, model, PROMPT.format(product=product, docs=docs),
-        config={"response_mime_type": "application/json", "temperature": 0})
     try:
-        return json.loads(r.text)
-    except Exception:
-        return {}
+        r = generate(gemini, model, prompt_t.format(product=product, docs=docs),
+                     config={"response_mime_type": "application/json", "temperature": 0})
+    except Exception as e:
+        raise StageError(f"Gemini xatosi: {type(e).__name__}: {scrub(e)}")
+    try:
+        items = json.loads(r.text)[key]
+        if not isinstance(items, list):
+            raise ValueError("ro'yxat emas")
+        return items
+    except Exception as e:
+        raise StageError(f"Gemini javobi JSON bo'lib o'qilmadi ({type(e).__name__}): {scrub((r.text or '')[:120])}")
 
 
 def summarize(reviews):
@@ -196,19 +234,41 @@ def summarize(reviews):
     return f"Tekshirilgan sharhlar: {p} ta ijobiy, {n} ta salbiy."
 
 
+def _stage(name, res, empty, searches, tavily, gemini, model, product, prompt_t, key, verify, count):
+    msgs = res.setdefault("log", [])
+    try:
+        sources, serr = collect(tavily, product, searches)
+        for e in serr:
+            res["errors"].append(f"[{name}] {e}")
+        msgs.append(f"[{name}] manbalar: {len(sources)}")
+        log.info("[%s] manbalar: %d", name, len(sources))
+        if not sources:
+            return empty
+        items = ask(gemini, model, prompt_t, product, sources, key)
+        out = verify(items, sources)
+        dropped = len(items) - count(out)
+        msgs.append(f"[{name}] Gemini: {len(items)}, tekshiruvdan o'tmadi: {dropped}")
+        log.info("[%s] Gemini: %d, o'tmadi: %d", name, len(items), dropped)
+        return out
+    except StageError as e:
+        res["errors"].append(f"[{name}] {e}")
+        log.error("[%s] %s", name, e)
+        return empty
+
+
 def analyze(product, tavily, gemini, model=DEFAULT_MODEL):
-    sources = collect_sources(tavily, product)
-    if not sources:
-        return {"ingredients": [], "reviews": {"positive": [], "negative": []},
-                "summary": NOT_FOUND, "prices": []}
-    data = extract(gemini, model, product, sources)
-    reviews = verify_reviews(data.get("reviews"), sources)
-    return {"ingredients": verify_ingredients(data.get("ingredients"), sources),
-            "reviews": reviews, "summary": summarize(reviews),
-            "prices": verify_prices(data.get("prices"), sources)}
+    res = {"errors": [], "log": []}
+    args = (tavily, gemini, model, product)
+    res["ingredients"] = _stage("tarkib", res, [], [(q, None, None) for q in ING_QUERIES], *args,
+                                ING_PROMPT, "ingredients", verify_ingredients, len)
+    res["reviews"] = _stage("sharh", res, {"positive": [], "negative": []}, [(q, None, None) for q in REV_QUERIES],
+                            *args, REV_PROMPT, "reviews", verify_reviews,
+                            lambda o: len(o["positive"]) + len(o["negative"]))
+    res["summary"] = summarize(res["reviews"])
+    res["prices"] = _stage("narx", res, [], PRICE_SEARCHES, *args, PRICE_PROMPT, "prices", verify_prices, len)
+    return res
 
 
 def product_from_image(gemini, model, image):
-    r = generate(
-        gemini, model, contents=[image, "Faqat shu mahsulotning brendi va to'liq nomini bir qatorda yoz. Ko'rinmasa bo'sh qoldir."])
+    r = generate(gemini, model, contents=[image, "Faqat shu mahsulotning brendi va to'liq nomini bir qatorda yoz. Ko'rinmasa bo'sh qoldir."])
     return (r.text or "").strip()

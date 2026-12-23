@@ -68,6 +68,27 @@ class T(unittest.TestCase):
         self.assertEqual(core.price_group("https://uzum.uz/uz/product/1"), "Uzum Market")
         self.assertEqual(core.price_group("https://shop.uz/a"), "Internet-do'konlar")
 
+    def test_stage_errors_visible(self):
+        class Bad:
+            def search(self, *a, **k):
+                raise RuntimeError("limit key=tvly-SECRET123")
+        class G:
+            class models:
+                @staticmethod
+                def generate_content(**k):
+                    class R:
+                        text = "not json"
+                    return R()
+        r = core.analyze("X", Bad(), G())
+        self.assertEqual(len(r["errors"]), 3)
+        self.assertNotIn("SECRET123", " ".join(r["errors"]))
+        self.assertIn("Tavily", r["errors"][0])
+        class Ok:
+            def search(self, *a, **k):
+                return {"results": [{"url": "http://a", "content": "text"}]}
+        r = core.analyze("X", Ok(), G())
+        self.assertTrue(any("JSON" in e for e in r["errors"]))
+
     def test_empty(self):
         self.assertEqual(core.summarize({"positive": [], "negative": []}), core.NOT_FOUND)
 
