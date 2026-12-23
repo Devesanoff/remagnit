@@ -108,6 +108,10 @@ class T(unittest.TestCase):
     def test_ing_prompt_harm(self):
         self.assertIn("Sezilarli xavf ma'lum emas", core.ING_PROMPT)
 
+    def test_ing_prompt_uzbek_only(self):
+        self.assertIn("FAQAT o'zbek tilida", core.ING_PROMPT)
+        self.assertIn("ko'chirma", core.ING_PROMPT)
+
     def test_empty(self):
         self.assertEqual(core.summarize({"positive": [], "negative": []}), core.NOT_FOUND)
 

@@ -124,7 +124,8 @@ Faqat JSON qaytar."""
 ING_PROMPT = """Mahsulot: {product}
 """ + _RULES + """
 Vazifa: manbadagi TO'LIQ INCI ro'yxati (incidecoder.com yoki rasmiy sayt), barcha ingredient, manbadagi tartibda,
-nomi matndan aynan ko'chirilgan. function/benefit/harm - o'zbek tilida sodda 1 gap, HAR BIR ingredient uchun to'ldir.
+nomi matndan aynan ko'chirilgan. function/benefit/harm - FAQAT o'zbek tilida, oddiy xaridor tushunadigan 1 gap, o'z so'zing bilan yoz;
+manbadagi inglizcha gapni ko'chirma. Faqat name asl holida (INCI) qoladi. HAR BIR ingredient uchun to'ldir.
 harm: aniq yoz (masalan, "sezgir terini qichitishi mumkin", "ko'zga tushsa achishtiradi"); xavfi past bo'lsa
 aynan "Sezilarli xavf ma'lum emas" deb yoz. function va benefit ham bo'sh qolmasin.
 {{"ingredients":[{{"name":"","source_url":"","function":"","benefit":"","harm":""}}]}}
