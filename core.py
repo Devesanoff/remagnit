@@ -34,11 +34,19 @@ def digits(s):
     return re.sub(r"\D", "", s or "")
 
 
+_MING = re.compile(r"(\d[\d\s.,\u00a0]*?)\s*(?:ming|mingta|тыс\.?|k)\b", re.I)
+
+
 def price_in_quote(price, quote):
-    """Narx raqamlari iqtibos ichida bo'lishi shart (bo'shliq/nuqta ajratgichlar e'tiborsiz)."""
+    """Narx raqamlari iqtibos ichida bo'lishi shart (bo'shliq/nuqta ajratgichlar e'tiborsiz).
+    "150 ming so'm" = 150000."""
     p = digits(str(price))
     if not p:
         return False
+    for m in _MING.finditer(quote or ""):
+        d = digits(m.group(1))
+        if d and int(d) * 1000 == int(p):
+            return True
     for m in re.finditer(r"\d[\d\s., ]*\d|\d", quote or ""):
         if digits(m.group()) == p:
             return True
@@ -124,7 +132,7 @@ Faqat JSON qaytar."""
 ING_PROMPT = """Mahsulot: {product}
 """ + _RULES + """
 Vazifa: manbadagi TO'LIQ INCI ro'yxati (incidecoder.com yoki rasmiy sayt), barcha ingredient, manbadagi tartibda,
-nomi matndan aynan ko'chirilgan. function/benefit/harm - FAQAT o'zbek tilida, oddiy xaridor tushunadigan 1 gap, o'z so'zing bilan yoz;
+nomi matndan aynan ko'chirilgan, hammasi BITTA manbadan (eng to'liq ro'yxat). function/benefit/harm - FAQAT o'zbek tilida, oddiy xaridor tushunadigan 1 gap, o'z so'zing bilan yoz;
 manbadagi inglizcha gapni ko'chirma. Faqat name asl holida (INCI) qoladi. HAR BIR ingredient uchun to'ldir.
 harm: aniq yoz (masalan, "sezgir terini qichitishi mumkin", "ko'zga tushsa achishtiradi"); xavfi past bo'lsa
 aynan "Sezilarli xavf ma'lum emas" deb yoz. function va benefit ham bo'sh qolmasin.
@@ -167,9 +175,25 @@ def scrub(msg):
     return msg[:300]
 
 
-def collect(tavily, product, searches):
-    """searches: [(query, include, exclude)]. Xato yashirilmaydi: hamma so'rov yiqilsa StageError."""
-    sources, errors = {}, []
+def _tokens(product):
+    return [t for t in re.split(r"[^\w]+", norm(product)) if len(t) >= 2 or t.isdigit()]
+
+
+def relevant(product, title, url, text, threshold, use_text):
+    """Brend (birinchi so'z) shart; nom so'zlarining kamida `threshold` ulushi sarlavha/URL (yoki matn)da."""
+    toks = _tokens(product)
+    if not toks:
+        return False
+    hay = norm(f"{title} {re.sub(r'[^a-z0-9а-яё]+', ' ', (url or '').lower())}" + (f" {text}" if use_text else ""))
+    if toks[0] not in hay:
+        return False
+    return sum(t in hay for t in toks) / len(toks) >= threshold
+
+
+def collect(tavily, product, searches, threshold=0.6, use_text=True):
+    """searches: [(query, include, exclude)]. Xato yashirilmaydi: hamma so'rov yiqilsa StageError.
+    Mahsulotga mos kelmagan sahifalar tashlanadi. Qaytaradi: (sources, errors, dropped_irrelevant)."""
+    sources, errors, dropped = {}, [], 0
     for q, inc, exc in searches:
         kw = {"max_results": 6, "include_raw_content": True}
         if inc:
@@ -183,11 +207,15 @@ def collect(tavily, product, searches):
             continue
         for x in r.get("results", []):
             t = x.get("raw_content") or x.get("content") or ""
-            if t and x.get("url"):
-                sources.setdefault(x["url"], t[:12000])
+            if not (t and x.get("url")):
+                continue
+            if not relevant(product, x.get("title") or "", x["url"], t, threshold, use_text):
+                dropped += 1
+                continue
+            sources.setdefault(x["url"], t[:12000])
     if errors and len(errors) == len(searches):
         raise StageError("Tavily xatosi: " + " | ".join(errors))
-    return sources, errors
+    return sources, errors, dropped
 
 
 def _retryable(e):
@@ -231,6 +259,15 @@ def ask(gemini, model, prompt_t, product, sources, key):
         raise StageError(f"Gemini javobi JSON bo'lib o'qilmadi ({type(e).__name__}): {scrub((r.text or '')[:120])}")
 
 
+def best_source(rows):
+    """Tarkib faqat bitta manbadan: eng ko'p ingredient bergan URL."""
+    if not rows:
+        return rows
+    from collections import Counter
+    top = Counter(r["source_url"] for r in rows).most_common(1)[0][0]
+    return [r for r in rows if r["source_url"] == top]
+
+
 def summarize(reviews):
     p, n = len(reviews["positive"]), len(reviews["negative"])
     if not p and not n:
@@ -238,14 +275,15 @@ def summarize(reviews):
     return f"Tekshirilgan sharhlar: {p} ta ijobiy, {n} ta salbiy."
 
 
-def _stage(name, res, empty, searches, tavily, gemini, model, product, prompt_t, key, verify, count):
+def _stage(name, res, empty, searches, tavily, gemini, model, product, prompt_t, key, verify, count,
+           threshold=0.6, use_text=True):
     msgs = res.setdefault("log", [])
     try:
-        sources, serr = collect(tavily, product, searches)
+        sources, serr, irr = collect(tavily, product, searches, threshold, use_text)
         for e in serr:
             res["errors"].append(f"[{name}] {e}")
-        msgs.append(f"[{name}] manbalar: {len(sources)}")
-        log.info("[%s] manbalar: %d", name, len(sources))
+        msgs.append(f"[{name}] manbalar: {len(sources)}, mos kelmagani tashlandi: {irr}")
+        log.info("[%s] manbalar: %d, mos kelmagan: %d", name, len(sources), irr)
         if not sources:
             return empty
         items = ask(gemini, model, prompt_t, product, sources, key)
@@ -260,15 +298,60 @@ def _stage(name, res, empty, searches, tavily, gemini, model, product, prompt_t,
         return empty
 
 
+def is_cosmetic(gemini, model, product):
+    try:
+        r = generate(gemini, model,
+                     f'"{product}" skincare yoki makeup (kosmetika) mahsulotiga o\'xshaydimi? '
+                     'Faqat JSON: {"cosmetic": true yoki false}',
+                     config={"response_mime_type": "application/json", "temperature": 0})
+    except Exception as e:
+        raise StageError(f"Gemini xatosi: {type(e).__name__}: {scrub(e)}")
+    try:
+        return json.loads(r.text).get("cosmetic") is True
+    except Exception:
+        raise StageError(f"Gemini javobi JSON bo'lib o'qilmadi: {scrub((r.text or '')[:120])}")
+
+
+SUM_PROMPT = """Quyida mahsulot haqida TEKSHIRILGAN xaridor sharhlari. Faqat shularga asoslanib 2-3 gaplik o'zbekcha
+umumiy xulosa yoz. O'zingdan fakt qo'shma. Sharhlarda yo'q narsani yozma. Faqat matn qaytar.
+
+{reviews}"""
+
+
+def ai_summary(gemini, model, reviews):
+    items = reviews["positive"] + reviews["negative"]
+    if not items:
+        return NOT_FOUND, False
+    body = "\n".join(f"- ({'ijobiy' if r in reviews['positive'] else 'salbiy'}) {r['text']}" for r in items)
+    try:
+        r = generate(gemini, model, SUM_PROMPT.format(reviews=body), config={"temperature": 0})
+        text = (r.text or "").strip()
+        if text:
+            return text, True
+    except Exception as e:
+        log.error("[xulosa] %s: %s", type(e).__name__, scrub(e))
+    return summarize(reviews), False
+
+
 def analyze(product, tavily, gemini, model=DEFAULT_MODEL):
-    res = {"errors": [], "log": []}
+    res = {"errors": [], "log": [], "not_cosmetic": False, "summary_ai": False,
+           "ingredients": [], "reviews": {"positive": [], "negative": []}, "summary": NOT_FOUND, "prices": []}
+    try:
+        if not is_cosmetic(gemini, model, product):
+            res["not_cosmetic"] = True
+            res["log"].append("[tekshiruv] kosmetika emas")
+            return res
+    except StageError as e:
+        res["errors"].append(f"[tekshiruv] {e}")
+        return res
     args = (tavily, gemini, model, product)
     res["ingredients"] = _stage("tarkib", res, [], [(q, None, None) for q in ING_QUERIES], *args,
-                                ING_PROMPT, "ingredients", verify_ingredients, len)
+                                ING_PROMPT, "ingredients",
+                                lambda i, s_: best_source(verify_ingredients(i, s_)), len, 0.75, False)
     res["reviews"] = _stage("sharh", res, {"positive": [], "negative": []}, [(q, None, None) for q in REV_QUERIES],
                             *args, REV_PROMPT, "reviews", verify_reviews,
                             lambda o: len(o["positive"]) + len(o["negative"]))
-    res["summary"] = summarize(res["reviews"])
+    res["summary"], res["summary_ai"] = ai_summary(gemini, model, res["reviews"])
     res["prices"] = _stage("narx", res, [], PRICE_SEARCHES, *args, PRICE_PROMPT, "prices", verify_prices, len)
     return res
 

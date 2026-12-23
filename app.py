@@ -48,6 +48,9 @@ if st.button("Tekshirish", type="primary"):
             st.error(f"Xatolik: {type(e).__name__}: {e}")
             st.stop()
 
+    if res["not_cosmetic"]:
+        st.warning("Bu skincare/makeup mahsuloti emas.")
+        st.stop()
     for e in res["errors"]:
         st.error(e)
     with st.expander("Jurnal"):
@@ -67,7 +70,7 @@ if st.button("Tekshirish", type="primary"):
             st.write(core.NOT_FOUND)
         for r in res["reviews"][kind]:
             st.markdown(f"> {r['text']}\n\n🇺🇿 {r['translation'] or core.NOT_FOUND} _(AI tarjimasi)_\n\n— {r['author']} · [manba]({r['source_url']})")
-    st.write(f"**Xulosa:** {res['summary']}")
+    st.write(f"**{'AI xulosasi' if res['summary_ai'] else 'Xulosa'}:** {res['summary']}")
 
     st.header("3. Narxlar")
     for g in core.PRICE_GROUPS:
